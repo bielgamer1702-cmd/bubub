@@ -1,2 +1,0 @@
-# bubub
-aacdb numurd
