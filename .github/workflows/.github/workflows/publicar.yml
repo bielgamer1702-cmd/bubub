@@ -1,0 +1,40 @@
+name: Publicar Amazonia em Fluxo
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+
+    steps:
+      - name: Baixar jogo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release download aula --pattern jogo.zip
+
+      - name: Extrair jogo
+        id: jogo
+        run: |
+          unzip -q jogo.zip -d extraido
+          INDEX=$(find extraido -name index.html | awk '{print length,$0}' | sort -n | head -1 | cut -d' ' -f2-)
+          test -n "$INDEX"
+          echo "pasta=$(dirname "$INDEX")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ steps.jogo.outputs.pasta }}
+
+      - uses: actions/deploy-pages@v4
+        id: deploy
