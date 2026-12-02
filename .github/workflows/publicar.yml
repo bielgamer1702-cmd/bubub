@@ -1,6 +1,7 @@
 name: Publicar Amazônia em Fluxo
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,23 +12,55 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publicar:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.publicacao.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/configure-pages@v5
-      - name: Remontar e verificar o jogo
+      - name: Localizar e remontar o jogo
         run: |
-          set -euo pipefail
-          cat jogo/parte-*.bin > "$RUNNER_TEMP/jogo.zip"
-          (cd "$RUNNER_TEMP" && sha256sum -c "$GITHUB_WORKSPACE/jogo/integridade.sha256")
-          unzip -q "$RUNNER_TEMP/jogo.zip" -d site
-          test -s site/index.html
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          from hashlib import sha256
+          import shutil
+
+          staging = Path('_partes')
+          staging.mkdir(exist_ok=True)
+          names = {f'parte-{i:03}.bin' for i in range(1, 20)}
+          names.add('integridade.sha256')
+          for p in Path('.').rglob('*'):
+              if p.is_file() and p.name in names and staging not in p.parents:
+                  shutil.copyfile(p, staging / p.name)
+          for p in Path('.').rglob('Amazonia-GitHub-*-de-10.zip'):
+              with ZipFile(p) as z:
+                  for member in z.namelist():
+                      name = Path(member).name
+                      if name in names:
+                          (staging / name).write_bytes(z.read(member))
+          missing = sorted(n for n in names if not (staging / n).is_file())
+          if missing:
+              raise SystemExit('Faltam arquivos: ' + ', '.join(missing))
+          digest = sha256()
+          with open('_jogo.zip', 'wb') as out:
+              for i in range(1, 20):
+                  data = (staging / f'parte-{i:03}.bin').read_bytes()
+                  out.write(data)
+                  digest.update(data)
+          expected = (staging / 'integridade.sha256').read_text().split()[0]
+          if digest.hexdigest() != expected:
+              raise SystemExit('As partes nao correspondem ao mesmo pacote.')
+          with ZipFile('_jogo.zip') as z:
+              z.extractall('site')
+          if not Path('site/index.html').is_file():
+              raise SystemExit('index.html nao encontrado.')
+          print('Jogo completo remontado com sucesso.')
+          PY
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
-      - id: publicacao
+      - id: deploy
         uses: actions/deploy-pages@v4
+        
